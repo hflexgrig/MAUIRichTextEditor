@@ -1,0 +1,32 @@
+﻿<ContentPage x:Class="MAUIRichTextEditor.MainPage"
+             xmlns:rt="clr-namespace:MAUIRichTextEditor.RichText"
+             Title="Rich Text Editor">
+
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Padding="0,0,0,8">
+
+        <!-- Formatting toolbar (buttons are built in code-behind) -->
+        <Border Grid.Row="0"
+                StrokeThickness="0"
+                BackgroundColor="{AppThemeBinding Light=#F2F2F7, Dark=#1C1C1E}">
+            <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+                <HorizontalStackLayout x:Name="Toolbar" Spacing="4" Padding="8,6" />
+            </ScrollView>
+        </Border>
+
+        <rt:RichTextEditor x:Name="Editor" Grid.Row="1" Margin="4,0" />
+
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Padding="12,4" ColumnSpacing="8">
+            <Label x:Name="StatusLabel" FontSize="12" TextColor="{AppThemeBinding Light=#6E6E73, Dark=#98989D}"
+                   VerticalOptions="Center" LineBreakMode="TailTruncation" />
+            <Switch x:Name="HtmlSwitch" Grid.Column="1" Toggled="OnHtmlToggled" />
+        </Grid>
+
+        <Border Grid.Row="3" x:Name="HtmlPanel" IsVisible="False" Margin="12,0" Padding="8"
+                Stroke="{AppThemeBinding Light=#D1D1D6, Dark=#38383A}" StrokeShape="RoundRectangle 8">
+            <ScrollView HeightRequest="160">
+                <Label x:Name="HtmlLabel" FontFamily="Courier" FontSize="12" />
+            </ScrollView>
+        </Border>
+    </Grid>
+
+</ContentPage>
