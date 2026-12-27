@@ -1,6 +1,7 @@
 # editor-core native binaries
 
 Rust core from [ApolloHG/react-native-rich-text-editor](https://github.com/ApolloHG/react-native-rich-text-editor) v2.5.0 (Apache-2.0, see `LICENSE-editor-core.txt`).
+Notices for the third-party crates and Rust standard library compiled into these binaries: `THIRD_PARTY_NOTICES.md`, `RUST-STANDARD-LIBRARY-NOTICES.html` (copied from the same npm release). Keep them with any redistribution.
 
 | Path | Source |
 |---|---|

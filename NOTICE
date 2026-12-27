@@ -1,0 +1,23 @@
+MAUIRichTextEditor
+Copyright 2026 hflex
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes the editor-core native library (version 2.5.0) from
+react-native-rich-text-editor by ApolloHG
+(https://github.com/ApolloHG/react-native-rich-text-editor),
+licensed under the Apache License, Version 2.0.
+See MAUIRichTextEditor/Native/LICENSE-editor-core.txt.
+
+The editor-core binaries statically include third-party Rust crates and the
+Rust standard library, which remain under their own licenses (MIT, Apache-2.0,
+ISC, BSD, Unicode-3.0, MPL-2.0 and others). Their copyright notices, license
+texts and source locations are reproduced in:
+
+  MAUIRichTextEditor/Native/THIRD_PARTY_NOTICES.md
+  MAUIRichTextEditor/Native/RUST-STANDARD-LIBRARY-NOTICES.html
+
+The Rust source code of editor-core and of the MPL-2.0 crates it uses is
+available from the upstream repository and from crates.io as linked in
+THIRD_PARTY_NOTICES.md. The editor-core binaries included here are unmodified
+builds of the upstream source.
