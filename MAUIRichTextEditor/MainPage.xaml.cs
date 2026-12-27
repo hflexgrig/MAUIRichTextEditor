@@ -1,4 +1,5 @@
-﻿using MAUIRichTextEditor.RichText.Core;
+using MAUIRichTextEditor.RichText.Core;
+using MAUIRichTextEditor.RichText.Images;
 
 namespace MAUIRichTextEditor;
 
@@ -12,14 +13,21 @@ public partial class MainPage : ContentPage
 		"<li><p>Toggle headings, lists, quotes and <code>code</code></p></li></ul>" +
 		"<ol><li><p>Undo and redo are handled by the core</p></li></ol>" +
 		"<blockquote><p>Flip the switch below to see the HTML the core produces.</p></blockquote>" +
+		"<p>Tap <strong>Image</strong> to add a photo. Images are blocks; backspace after one removes it.</p>" +
+		"<img src=\"" + SampleImageSrc + "\" width=\"480\" height=\"200\" alt=\"Sample gradient\">" +
 		"<p></p>";
 
+	const string SampleImageSrc = LocalImageStore.Folder + "/sample.png";
+
 	readonly RichTextSession _session;
+	// Swap for your own IImageUploader to upload to a server and store https URLs instead.
+	readonly IImageUploader _uploader = new LocalImageStore();
 	readonly List<(Button Button, Func<RenderModel, bool> IsActive, Func<RenderModel, bool> IsEnabled)> _buttons = [];
 
 	public MainPage()
 	{
 		InitializeComponent();
+		EnsureSampleImage();
 
 		_session = new RichTextSession(SampleHtml);
 		_session.Changed += (_, _) => UpdateUi();
@@ -43,6 +51,7 @@ public partial class MainPage : ContentPage
 		AddButton("❝", s => s.ToggleBlockquote(), m => m.ActiveNodes.Contains("blockquote"));
 		AddButton("{ }", s => s.ToggleCodeBlock(), m => m.ActiveNodes.Contains("codeBlock") || m.ActiveNodes.Contains("code_block"));
 		AddButton("―", s => s.InsertHorizontalRule());
+		AddButton("🖼 Image", s => { _ = InsertImageAsync(); });
 		AddSeparator();
 		AddButton("↶", s => s.Undo(), enabled: m => m.CanUndo);
 		AddButton("↷", s => s.Redo(), enabled: m => m.CanRedo);
@@ -93,6 +102,41 @@ public partial class MainPage : ContentPage
 		StatusLabel.Text = $"editor-core {RichTextSession.CoreVersion} · {model.Text.Length} chars · " +
 			$"sel {model.SelectionStart}–{model.SelectionEnd} · show HTML";
 		if (HtmlPanel.IsVisible) HtmlLabel.Text = _session.GetHtml();
+	}
+
+	async Task InsertImageAsync()
+	{
+		try
+		{
+			var photos = await MediaPicker.Default.PickPhotosAsync(new MediaPickerOptions
+			{
+				Title = "Insert image",
+				SelectionLimit = 1,
+				// Downscale on pick: keeps stored files and memory reasonable.
+				MaximumWidth = 2048,
+				MaximumHeight = 2048,
+				CompressionQuality = 85,
+			});
+			if (photos?.FirstOrDefault() is not { } photo) return;
+
+			var uploaded = await _uploader.UploadAsync(photo);
+			_session.InsertImage(uploaded.Src, uploaded.Width, uploaded.Height);
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlertAsync("Insert image", ex.Message, "OK");
+		}
+	}
+
+	/// <summary>Copies the bundled sample image into the local image store on first run.</summary>
+	static void EnsureSampleImage()
+	{
+		var path = RichImageLoader.ResolveLocalPath(SampleImageSrc);
+		if (File.Exists(path)) return;
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		using var asset = FileSystem.OpenAppPackageFileAsync("sample-image.png").GetAwaiter().GetResult();
+		using var file = File.Create(path);
+		asset.CopyTo(file);
 	}
 
 	void OnHtmlToggled(object? sender, ToggledEventArgs e)

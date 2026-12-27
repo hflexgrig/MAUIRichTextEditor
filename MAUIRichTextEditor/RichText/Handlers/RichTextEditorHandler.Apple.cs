@@ -1,7 +1,9 @@
 #if IOS || MACCATALYST
 using CoreGraphics;
 using Foundation;
+using ImageIO;
 using MAUIRichTextEditor.RichText.Core;
+using MAUIRichTextEditor.RichText.Images;
 using Microsoft.Maui.Handlers;
 using UIKit;
 
@@ -162,6 +164,8 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 
 			if (p.Kind == RichBlockKind.HorizontalRule)
 				text.AddAttribute(UIStringAttributeKey.Attachment, RuleAttachment(view), new NSRange(p.Start, 1));
+			else if (p.Kind == RichBlockKind.Image && p.Image is { } image)
+				text.AddAttribute(UIStringAttributeKey.Attachment, ImageAttachment(image, view), new NSRange(p.Start, 1));
 		}
 
 		return text;
@@ -216,6 +220,67 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 			[UIStringAttributeKey.Font!, UIStringAttributeKey.ForegroundColor!],
 			[font!, UIColor.Label!]);
 	}
+
+	// ---- Images ------------------------------------------------------------
+
+	static readonly Dictionary<string, UIImage> DecodedImages = new();
+
+	static nfloat ContentWidth(UITextView view) =>
+		view.Bounds.Width - view.TextContainerInset.Left - view.TextContainerInset.Right
+		- view.TextContainer.LineFragmentPadding * 2;
+
+	NSTextAttachment ImageAttachment(RichImage image, UITextView view)
+	{
+		UIImage? decoded = null;
+		var failed = false;
+		if (RichImageLoader.TryGet(image.Src, out var bytes))
+		{
+			decoded = bytes is null ? null : Decode(image.Src, bytes);
+			failed = decoded is null;
+		}
+		else
+		{
+			RichImageLoader.Request(image.Src, OnImageLoaded);
+		}
+
+		var available = ContentWidth(view) > 0 ? ContentWidth(view) : 300;
+		var (w, h) = FitImage(image, decoded?.Size.Width, decoded?.Size.Height, available);
+		var size = new CGSize(w, h);
+		return new NSTextAttachment
+		{
+			Image = decoded ?? Placeholder(size, failed ? (image.Alt is { Length: > 0 } alt ? alt : "Image unavailable") : "Loading…"),
+			Bounds = new CGRect(CGPoint.Empty, size),
+		};
+	}
+
+	/// <summary>Downsampled, orientation-corrected decode (full-size photos would use ~50 MB each).</summary>
+	static UIImage? Decode(string src, byte[] bytes)
+	{
+		if (DecodedImages.TryGetValue(src, out var cached)) return cached;
+		using var data = NSData.FromArray(bytes);
+		using var source = CGImageSource.FromData(data);
+		using var cg = source?.CreateThumbnail(0, new CGImageThumbnailOptions
+		{
+			MaxPixelSize = MaxDecodedPixelSize,
+			CreateThumbnailFromImageAlways = true,
+			CreateThumbnailWithTransform = true,
+		});
+		if (cg is null) return null;
+		var image = new UIImage(cg, UIScreen.MainScreen.Scale, UIImageOrientation.Up);
+		DecodedImages[src] = image;
+		return image;
+	}
+
+	static UIImage Placeholder(CGSize size, string label) =>
+		new UIGraphicsImageRenderer(size).CreateImage(ctx =>
+		{
+			UIColor.SecondarySystemFill.SetFill();
+			UIBezierPath.FromRoundedRect(new CGRect(CGPoint.Empty, size), 8).Fill();
+			var attrs = new UIStringAttributes { Font = UIFont.SystemFontOfSize(13), ForegroundColor = UIColor.SecondaryLabel };
+			var text = new NSString(label);
+			var textSize = text.GetSizeUsingAttributes(attrs);
+			text.DrawString(new CGPoint((size.Width - textSize.Width) / 2, (size.Height - textSize.Height) / 2), attrs);
+		});
 
 	static NSTextAttachment RuleAttachment(UITextView view)
 	{

@@ -15,7 +15,10 @@ public enum RichMarks
 	Link = 1 << 5,
 }
 
-public enum RichBlockKind { Paragraph, Heading, CodeBlock, HorizontalRule }
+public enum RichBlockKind { Paragraph, Heading, CodeBlock, HorizontalRule, Image }
+
+/// <summary>Attributes of an image block (<c>width</c>/<c>height</c> are the intrinsic pixel size when known).</summary>
+public sealed record RichImage(string Src, int? Width, int? Height, string? Alt);
 
 /// <summary>A styled range of the flat rendered text (UTF-16 offsets).</summary>
 public sealed record RichRun(int Start, int Length, RichMarks Marks, string? Href, bool IsListMarker);
@@ -28,14 +31,15 @@ public sealed record RichParagraph(
 	int HeadingLevel,
 	int ListDepth,
 	int MarkerLength,
-	bool InBlockquote);
+	bool InBlockquote,
+	RichImage? Image = null);
 
 /// <summary>
 /// Platform-neutral projection of the Rust core's <c>render_update</c> output.
 ///
 /// The core addresses positions in a flat "rendered text": text blocks are
 /// separated by one '\n', list items are prefixed with their marker ("• " or
-/// "3. "), void blocks (horizontal rule) are U+FFFC and hard breaks are one
+/// "3. "), void blocks (horizontal rule, image) are U+FFFC and hard breaks are one
 /// scalar. Native text views render exactly this string so their UTF-16
 /// offsets can be sent to the core as <c>kind: "utf16"</c> positions.
 /// </summary>
@@ -159,15 +163,28 @@ public sealed class RenderModel
 							Append(HardBreak.ToString(), RichMarks.None, null);
 							break;
 						case "opaqueInlineAtom":
-							Append((string?)el["label"] ?? ObjectReplacement.ToString(), RichMarks.None, null);
+							// Content the schema doesn't model (e.g. an inline <img>) is kept by the
+							// core as an opaque atom shown as "[label]" (mentions show the bare label).
+							Append(OpaqueText(el), RichMarks.Code, null);
 							break;
-						case "voidBlock":
 						case "opaqueBlockAtom":
 						{
 							BeginBlockSeparator();
 							var start = sb.Length;
+							Append(OpaqueText(el), RichMarks.Code, null);
+							paragraphs.Add(new RichParagraph(start, sb.Length - start, RichBlockKind.Paragraph, 0, ListDepth(), 0, InQuote()));
+							break;
+						}
+						case "voidBlock":
+						{
+							BeginBlockSeparator();
+							var start = sb.Length;
 							Append(ObjectReplacement.ToString(), RichMarks.None, null);
-							paragraphs.Add(new RichParagraph(start, 1, RichBlockKind.HorizontalRule, 0, ListDepth(), 0, InQuote()));
+							var image = (string?)el["nodeType"] == "image" && el["attrs"] is JsonObject attrs && (string?)attrs["src"] is { } src
+								? new RichImage(src, IntAttr(attrs["width"]), IntAttr(attrs["height"]), (string?)attrs["alt"])
+								: null;
+							paragraphs.Add(new RichParagraph(start, 1, image is null ? RichBlockKind.HorizontalRule : RichBlockKind.Image,
+								0, ListDepth(), 0, InQuote(), image));
 							break;
 						}
 					}
@@ -212,6 +229,25 @@ public sealed class RenderModel
 			CoreScalarLength = (int?)root["scalarLength"] ?? 0,
 		};
 	}
+
+	static string OpaqueText(JsonObject el)
+	{
+		var label = (string?)el["label"] is { Length: > 0 } l ? l : (string?)el["nodeType"] ?? "";
+		return (string?)el["nodeType"] == "mention" ? label : $"[{label}]";
+	}
+
+	static int? IntAttr(JsonNode? node) => node switch
+	{
+		JsonValue v when v.TryGetValue<int>(out var i) => i,
+		JsonValue v when v.TryGetValue<double>(out var d) => (int)d,
+		JsonValue v when v.TryGetValue<string>(out var str) && int.TryParse(str, out var p) => p,
+		_ => null,
+	};
+
+	/// <summary>True when <paramref name="index"/> is the placeholder of a void block (image, rule).</summary>
+	public bool IsVoidBlockAt(int index) =>
+		index >= 0 && index < Text.Length && Text[index] == ObjectReplacement &&
+		Paragraphs.Any(p => p.Start == index && p.Kind is RichBlockKind.Image or RichBlockKind.HorizontalRule);
 
 	static (RichMarks, string?) ParseMarks(JsonArray? marks)
 	{

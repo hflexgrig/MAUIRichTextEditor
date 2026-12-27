@@ -7,6 +7,7 @@ using Android.Views;
 using AndroidX.AppCompat.Widget;
 using Java.Lang;
 using MAUIRichTextEditor.RichText.Core;
+using MAUIRichTextEditor.RichText.Images;
 using Microsoft.Maui.Handlers;
 using AColor = Android.Graphics.Color;
 using Paint = Android.Graphics.Paint;
@@ -36,6 +37,7 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, RichTex
 		view.SetPadding(pad, pad, pad, pad);
 		view.SetFilters([new CoreInputFilter(this)]);
 		view.SelectionChangedCallback = OnSelectionChanged;
+		view.WidthChangedCallback = ForceRender; // image/rule spans are sized to the width
 		return view;
 	}
 
@@ -49,6 +51,7 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, RichTex
 	{
 		DetachSession();
 		platformView.SelectionChangedCallback = null;
+		platformView.WidthChangedCallback = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -150,6 +153,9 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, RichTex
 				case RichBlockKind.HorizontalRule:
 					Set(new RuleSpan(secondary, Density, () => PlatformView.Width - PlatformView.TotalPaddingLeft - PlatformView.TotalPaddingRight), p.Start, 1);
 					break;
+				case RichBlockKind.Image when p.Image is { } image:
+					Set(ImageSpanFor(image), p.Start, 1);
+					break;
 			}
 
 			var indent = (int)((System.Math.Max(0, p.ListDepth - 1) * 24 + (p.InBlockquote ? 6 : 0)) * Density);
@@ -195,9 +201,95 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, RichTex
 	}
 
 	/// <summary>EditText that reports selection changes.</summary>
+	// ---- Images ------------------------------------------------------------
+
+	static readonly Dictionary<string, Bitmap> DecodedImages = new();
+
+	int ContentWidthPx
+	{
+		get
+		{
+			var view = PlatformView;
+			var width = view.Width > 0 ? view.Width : Context.Resources?.DisplayMetrics?.WidthPixels ?? 1000;
+			return width - view.TotalPaddingLeft - view.TotalPaddingRight;
+		}
+	}
+
+	ImageBlockSpan ImageSpanFor(RichImage image)
+	{
+		Bitmap? bitmap = null;
+		var failed = false;
+		if (RichImageLoader.TryGet(image.Src, out var bytes))
+		{
+			bitmap = bytes is null ? null : Decode(image.Src, bytes);
+			failed = bitmap is null;
+		}
+		else
+		{
+			RichImageLoader.Request(image.Src, OnImageLoaded);
+		}
+
+		var density = Density;
+		var (w, h) = FitImage(image,
+			bitmap is null ? null : bitmap.Width / density,
+			bitmap is null ? null : bitmap.Height / density,
+			ContentWidthPx / density);
+		var label = failed ? (image.Alt is { Length: > 0 } alt ? alt : "Image unavailable") : "Loading…";
+		return new ImageBlockSpan(bitmap, (int)(w * density), (int)(h * density), label, density);
+	}
+
+	/// <summary>Decode with power-of-two subsampling so large photos stay ≤ MaxDecodedPixelSize.</summary>
+	static Bitmap? Decode(string src, byte[] bytes)
+	{
+		if (DecodedImages.TryGetValue(src, out var cached)) return cached;
+		var bounds = new BitmapFactory.Options { InJustDecodeBounds = true };
+		BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, bounds);
+		var sample = 1;
+		while (System.Math.Max(bounds.OutWidth, bounds.OutHeight) / sample > MaxDecodedPixelSize) sample *= 2;
+		var bitmap = BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, new BitmapFactory.Options { InSampleSize = sample });
+		if (bitmap is not null) DecodedImages[src] = bitmap;
+		return bitmap;
+	}
+
+	/// <summary>Draws an image block (or a placeholder) as a single replacement character.</summary>
+	sealed class ImageBlockSpan(Bitmap? bitmap, int width, int height, string label, float density) : ReplacementSpan
+	{
+		public override int GetSize(Paint paint, ICharSequence? text, int start, int end, Paint.FontMetricsInt? fm)
+		{
+			if (fm is not null)
+			{
+				fm.Ascent = fm.Top = -height;
+				fm.Descent = fm.Bottom = 0;
+			}
+			return width;
+		}
+
+		public override void Draw(Canvas canvas, ICharSequence? text, int start, int end, float x, int top, int y, int bottom, Paint paint)
+		{
+			var rect = new Android.Graphics.RectF(x, y - height, x + width, y);
+			if (bitmap is not null)
+			{
+				using var p = new Paint(PaintFlags.FilterBitmap | PaintFlags.AntiAlias);
+				canvas.DrawBitmap(bitmap, null, rect, p);
+				return;
+			}
+			using var fill = new Paint(PaintFlags.AntiAlias) { Color = new AColor(0x80, 0x80, 0x80, 0x30) };
+			canvas.DrawRoundRect(rect, 8 * density, 8 * density, fill);
+			using var textPaint = new Paint(PaintFlags.AntiAlias) { Color = new AColor(0x88, 0x88, 0x88), TextSize = 13 * density, TextAlign = Paint.Align.Center };
+			canvas.DrawText(label, rect.CenterX(), rect.CenterY() + 5 * density, textPaint);
+		}
+	}
+
 	public sealed class RichEditText(Context context) : AppCompatEditText(context)
 	{
 		public Action<int, int>? SelectionChangedCallback { get; set; }
+		public Action? WidthChangedCallback { get; set; }
+
+		protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+		{
+			base.OnSizeChanged(w, h, oldw, oldh);
+			if (w != oldw) Post(() => WidthChangedCallback?.Invoke());
+		}
 
 		protected override void OnSelectionChanged(int selStart, int selEnd)
 		{

@@ -28,7 +28,12 @@ public sealed class RichTextSession : IDisposable
 		var init = initialHtml is null
 			? new JsonObject { ["type"] = "localEmpty" }
 			: new JsonObject { ["type"] = "localHtml", ["html"] = initialHtml };
-		var config = new JsonObject { ["initialization"] = init };
+		var config = new JsonObject
+		{
+			["initialization"] = init,
+			// Keep pasted/imported <img src="data:image/..."> as real image nodes.
+			["policy"] = new JsonObject { ["allowBase64Images"] = true },
+		};
 		_editorId = (string)JsonNode.Parse(EditorCoreApi.Create(config.ToJsonString()))!["editorId"]!;
 		_baseRevision = (string)JsonNode.Parse(EditorCoreApi.GetState(_editorId))!["documentRevision"]!;
 		Current = Refresh();
@@ -46,17 +51,22 @@ public sealed class RichTextSession : IDisposable
 	/// <summary>Replace the range [start, end) with <paramref name="text"/>; '\n' splits blocks.</summary>
 	public void ReplaceText(int start, int end, string text) => Mutate(() =>
 	{
-		SetSelectionCore(start, end);
 		var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+		if (start != end && RangeTouchesVoid(start, end))
+		{
+			// Text selections cannot span void blocks (images, rules).
+			DeleteRangeWithVoids(start, end);
+			end = start;
+		}
+		SetSelectionCore(start, end);
 		for (var i = 0; i < lines.Length; i++)
 		{
 			if (i > 0) Command(new JsonObject { ["type"] = "splitBlock" });
 			if (i == 0 && start != end)
 			{
 				// apply_input only inserts at a caret; a range is replaced via a command.
-				Command(lines[0].Length > 0
-					? new JsonObject { ["type"] = "replaceSelectionText", ["text"] = lines[0] }
-					: new JsonObject { ["type"] = "deleteBackward" });
+				// (deleteBackward mis-handles ranges that end at a block start; this does not.)
+				Command(new JsonObject { ["type"] = "replaceSelectionText", ["text"] = lines[0] });
 			}
 			else if (lines[i].Length > 0)
 			{
@@ -69,8 +79,54 @@ public sealed class RichTextSession : IDisposable
 	/// <summary>Backspace at a caret, or delete a selected range.</summary>
 	public void DeleteBackward(int start, int end) => Mutate(() =>
 	{
-		SetSelectionCore(start, end);
-		Command(new JsonObject { ["type"] = "deleteBackward" });
+		if (start == end && Current.IsVoidBlockAt(start - 1))
+		{
+			// Caret right after an image/rule: remove the block itself.
+			DeleteRangeCore(start - 1, start);
+		}
+		else if (start != end && RangeTouchesVoid(start, end))
+		{
+			DeleteRangeWithVoids(start, end);
+		}
+		else
+		{
+			SetSelectionCore(start, end);
+			// Caret: structural backspace. Range: replaceSelectionText("") — the core's
+			// deleteBackward only joins blocks when a range ends at a block start.
+			Command(start == end
+				? new JsonObject { ["type"] = "deleteBackward" }
+				: new JsonObject { ["type"] = "replaceSelectionText", ["text"] = "" });
+		}
+	});
+
+	/// <summary>
+	/// Insert an image block after the current block. <paramref name="src"/> may be an
+	/// https/file/data URL or a path relative to the app data directory.
+	/// </summary>
+	public void InsertImage(string src, int? width = null, int? height = null, string? alt = null)
+	{
+		var attrs = new JsonObject { ["src"] = src };
+		if (width is > 0) attrs["width"] = width;
+		if (height is > 0) attrs["height"] = height;
+		if (!string.IsNullOrEmpty(alt)) attrs["alt"] = alt;
+		Run(new JsonObject
+		{
+			["type"] = "insertContentJson",
+			["json"] = new JsonObject
+			{
+				["type"] = "doc",
+				["content"] = new JsonArray(new JsonObject { ["type"] = "image", ["attrs"] = attrs }),
+			},
+		});
+	}
+
+	/// <summary>Change an image's display size; <paramref name="index"/> is its offset in <see cref="RenderModel.Text"/>.</summary>
+	public void ResizeImage(int index, int width, int height) => Run(new JsonObject
+	{
+		["type"] = "resizeImage",
+		["at"] = Position(index),
+		["width"] = width,
+		["height"] = height,
 	});
 
 	public void SetSelection(int start, int end)
@@ -145,6 +201,42 @@ public sealed class RichTextSession : IDisposable
 
 	void Command(JsonObject command) =>
 		Track(EditorCoreApi.ApplyCommand(_editorId, Envelope(new JsonObject { ["command"] = command })));
+
+	bool RangeTouchesVoid(int start, int end)
+	{
+		for (var i = start; i < end; i++)
+			if (Current.IsVoidBlockAt(i)) return true;
+		return false;
+	}
+
+	static JsonObject DeleteRangeCommand(int start, int end) => new()
+	{
+		["type"] = "deleteRange",
+		["range"] = new JsonObject { ["from"] = Position(start), ["to"] = Position(end) },
+	};
+
+	void DeleteRangeCore(int start, int end) => Command(DeleteRangeCommand(start, end));
+
+	/// <summary>
+	/// Delete a range that contains void blocks. The core's deleteRange is only reliable
+	/// for exactly one void block, so remove each block (last first, keeping earlier
+	/// offsets valid), then delete the remaining text through a normal selection.
+	/// </summary>
+	void DeleteRangeWithVoids(int start, int end)
+	{
+		var oldLength = Current.Text.Length;
+		var commands = new JsonArray();
+		for (var i = end - 1; i >= start; i--)
+			if (Current.IsVoidBlockAt(i)) commands.Add(DeleteRangeCommand(i, i + 1));
+		Command(commands.Count == 1 ? (JsonObject)commands[0]!.DeepClone() : new JsonObject { ["type"] = "batch", ["commands"] = commands });
+
+		Current = RenderModel.Parse(EditorCoreApi.RenderUpdate(_editorId));
+		var length = Current.Text.Length;
+		var newEnd = Math.Clamp(end - (oldLength - length), 0, length);
+		start = Math.Min(start, newEnd);
+		SetSelectionCore(start, newEnd);
+		if (newEnd > start) Command(new JsonObject { ["type"] = "replaceSelectionText", ["text"] = "" });
+	}
 
 	void Input(string text) =>
 		Track(EditorCoreApi.ApplyInput(_editorId, Envelope(new JsonObject { ["text"] = text })));

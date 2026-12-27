@@ -10,6 +10,7 @@ own text view (`UITextView` on iOS and Mac Catalyst, `EditText` on Android). No 
 
 - Bold, italic, underline, strikethrough, inline code
 - Headings (H1–H3), bullet and numbered lists with indent/outdent, blockquotes, code blocks, horizontal rules
+- Images: pick from the photo library, stored locally (or uploaded via your own `IImageUploader`), rendered natively and scaled to fit; `https`, `file`, `data:` and app-relative sources
 - Undo / redo
 - HTML and ProseMirror JSON output
 
@@ -32,6 +33,7 @@ dotnet build -t:Run -f net11.0-maccatalyst   # or net11.0-ios / net11.0-android
 |---|---|
 | `MAUIRichTextEditor/RichText/Core/` | P/Invoke bindings, render model, editing session |
 | `MAUIRichTextEditor/RichText/Handlers/` | Platform handlers (iOS/Mac Catalyst, Android) |
+| `MAUIRichTextEditor/RichText/Images/` | Image loading/caching, `IImageUploader`, `LocalImageStore` |
 | `MAUIRichTextEditor/Native/` | Prebuilt editor-core binaries and their notices |
 
 ## Acknowledgements
