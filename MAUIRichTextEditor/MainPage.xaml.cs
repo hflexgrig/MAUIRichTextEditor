@@ -13,8 +13,12 @@ public partial class MainPage : ContentPage
 		"<li><p>Toggle headings, lists, quotes and <code>code</code></p></li></ul>" +
 		"<ol><li><p>Undo and redo are handled by the core</p></li></ol>" +
 		"<blockquote><p>Flip the switch below to see the HTML the core produces.</p></blockquote>" +
-		"<p>Tap <strong>Image</strong> to add a photo. Images are blocks; backspace after one removes it.</p>" +
+		"<p>Tap <strong>Image</strong> or <strong>Camera</strong> to add a photo. Images are blocks; backspace after one removes it.</p>" +
 		"<img src=\"" + SampleImageSrc + "\" width=\"480\" height=\"200\" alt=\"Sample gradient\">" +
+		"<p>Tables: tap a cell to edit it in place (Tab moves to the next cell). <strong>Table</strong> inserts one.</p>" +
+		"<table><tr><th><p>Platform</p></th><th><p>Text view</p></th></tr>" +
+		"<tr><td><p>iOS / Mac Catalyst</p></td><td><p>UITextView</p></td></tr>" +
+		"<tr><td><p>Android</p></td><td><p>EditText</p></td></tr></table>" +
 		"<p></p>";
 
 	const string SampleImageSrc = LocalImageStore.Folder + "/sample.png";
@@ -22,7 +26,7 @@ public partial class MainPage : ContentPage
 	readonly RichTextSession _session;
 	// Swap for your own IImageUploader to upload to a server and store https URLs instead.
 	readonly IImageUploader _uploader = new LocalImageStore();
-	readonly List<(Button Button, Func<RenderModel, bool> IsActive, Func<RenderModel, bool> IsEnabled)> _buttons = [];
+	readonly List<(Button Button, Func<RenderModel, bool> IsActive, Func<RenderModel, bool> IsEnabled, Func<RenderModel, bool> IsVisible)> _buttons = [];
 
 	public MainPage()
 	{
@@ -51,7 +55,19 @@ public partial class MainPage : ContentPage
 		AddButton("❝", s => s.ToggleBlockquote(), m => m.ActiveNodes.Contains("blockquote"));
 		AddButton("{ }", s => s.ToggleCodeBlock(), m => m.ActiveNodes.Contains("codeBlock") || m.ActiveNodes.Contains("code_block"));
 		AddButton("―", s => s.InsertHorizontalRule());
-		AddButton("🖼 Image", s => { _ = InsertImageAsync(); });
+		AddButton("🖼 Image", s => { _ = InsertImageAsync(fromCamera: false); });
+		if (MediaPicker.Default.IsCaptureSupported)
+			AddButton("📷 Camera", s => { _ = InsertImageAsync(fromCamera: true); });
+		AddButton("▦ Table", s => s.InsertTable(rows: 3, columns: 3, withHeaderRow: true), visible: m => m.ActiveCell is null);
+		// Table actions: shown while the caret is in a table cell.
+		static bool InCell(RenderModel m) => m.ActiveCell is not null;
+		AddButton("+ Row", s => s.AddRowToActiveTable(after: true), visible: InCell);
+		AddButton("+ Col", s => s.AddColumnToActiveTable(after: true), visible: InCell);
+		AddButton("− Row", s => s.DeleteActiveTableRow(), visible: InCell);
+		AddButton("− Col", s => s.DeleteActiveTableColumn(), visible: InCell);
+		AddButton("Header", s => s.ToggleActiveTableHeaderRow(), visible: InCell,
+			active: m => m.ActiveCell is { } c && m.Tables[c.TableIndex].CellAt(c.Row, c.Column)?.IsHeader == true);
+		AddButton("✕ Table", s => s.DeleteActiveTable(), visible: InCell);
 		AddSeparator();
 		AddButton("↶", s => s.Undo(), enabled: m => m.CanUndo);
 		AddButton("↷", s => s.Redo(), enabled: m => m.CanRedo);
@@ -61,7 +77,7 @@ public partial class MainPage : ContentPage
 
 	void AddButton(string text, Action<RichTextSession> action,
 		Func<RenderModel, bool>? active = null, FontAttributes font = FontAttributes.None,
-		Func<RenderModel, bool>? enabled = null)
+		Func<RenderModel, bool>? enabled = null, Func<RenderModel, bool>? visible = null)
 	{
 		var button = new Button
 		{
@@ -75,7 +91,7 @@ public partial class MainPage : ContentPage
 			BorderWidth = 0,
 		};
 		button.Clicked += (_, _) => action(_session);
-		_buttons.Add((button, active ?? (_ => false), enabled ?? (_ => true)));
+		_buttons.Add((button, active ?? (_ => false), enabled ?? (_ => true), visible ?? (_ => true)));
 		Toolbar.Add(button);
 	}
 
@@ -90,8 +106,9 @@ public partial class MainPage : ContentPage
 	{
 		var model = _session.Current;
 		var dark = Application.Current?.RequestedTheme == AppTheme.Dark;
-		foreach (var (button, isActive, isEnabled) in _buttons)
+		foreach (var (button, isActive, isEnabled, isVisible) in _buttons)
 		{
+			button.IsVisible = isVisible(model);
 			var on = isActive(model);
 			button.IsEnabled = isEnabled(model);
 			button.BackgroundColor = on ? Color.FromArgb("#512BD4") : Colors.Transparent;
@@ -104,20 +121,34 @@ public partial class MainPage : ContentPage
 		if (HtmlPanel.IsVisible) HtmlLabel.Text = _session.GetHtml();
 	}
 
-	async Task InsertImageAsync()
+	async Task InsertImageAsync(bool fromCamera)
 	{
 		try
 		{
-			var photos = await MediaPicker.Default.PickPhotosAsync(new MediaPickerOptions
+			var options = new MediaPickerOptions
 			{
 				Title = "Insert image",
 				SelectionLimit = 1,
-				// Downscale on pick: keeps stored files and memory reasonable.
+				// Downscale on pick/capture: keeps stored files and memory reasonable.
 				MaximumWidth = 2048,
 				MaximumHeight = 2048,
 				CompressionQuality = 85,
-			});
-			if (photos?.FirstOrDefault() is not { } photo) return;
+			};
+			FileResult? photo;
+			if (fromCamera)
+			{
+				if (await Permissions.RequestAsync<Permissions.Camera>() != PermissionStatus.Granted)
+				{
+					await DisplayAlertAsync("Camera", "Camera access is needed to take a photo.", "OK");
+					return;
+				}
+				photo = await MediaPicker.Default.CapturePhotoAsync(options);
+			}
+			else
+			{
+				photo = (await MediaPicker.Default.PickPhotosAsync(options))?.FirstOrDefault();
+			}
+			if (photo is null) return;
 
 			var uploaded = await _uploader.UploadAsync(photo);
 			_session.InsertImage(uploaded.Src, uploaded.Width, uploaded.Height);

@@ -72,6 +72,8 @@
 	</ItemGroup>
 	<ItemGroup>
 		<None Remove="Native\**" />
+		<!-- Editor schema passed to the Rust core (default ProseMirror nodes + tables). -->
+		<EmbeddedResource Include="RichText\Core\Schemas\*.json" LogicalName="%(Filename)%(Extension)" />
 	</ItemGroup>
 
 	<ItemGroup>

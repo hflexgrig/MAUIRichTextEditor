@@ -1,0 +1,367 @@
+{
+ "nodes": [
+  {
+   "name": "doc",
+   "content": "block+",
+   "role": "doc"
+  },
+  {
+   "name": "paragraph",
+   "content": "inline*",
+   "group": "block",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "p"
+  },
+  {
+   "name": "h1",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h1",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 1
+    }
+   }
+  },
+  {
+   "name": "h2",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h2",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 2
+    }
+   }
+  },
+  {
+   "name": "h3",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h3",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 3
+    }
+   }
+  },
+  {
+   "name": "h4",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h4",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 4
+    }
+   }
+  },
+  {
+   "name": "h5",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h5",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 5
+    }
+   }
+  },
+  {
+   "name": "h6",
+   "content": "inline*",
+   "group": "block heading",
+   "role": "textBlock",
+   "attrs": {
+    "textAlign": {
+     "default": null,
+     "enum": [
+      null,
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "htmlTag": "h6",
+   "json": {
+    "type": "heading",
+    "attrs": {
+     "level": 6
+    }
+   }
+  },
+  {
+   "name": "blockquote",
+   "content": "block+",
+   "group": "block",
+   "role": "block",
+   "htmlTag": "blockquote"
+  },
+  {
+   "name": "codeBlock",
+   "attrs": {
+    "language": {
+     "default": null
+    }
+   },
+   "content": "text*",
+   "group": "block",
+   "role": "textBlock",
+   "htmlTag": "pre"
+  },
+  {
+   "name": "bullet_list",
+   "content": "list_item+",
+   "group": "block",
+   "role": "list",
+   "htmlTag": "ul"
+  },
+  {
+   "name": "ordered_list",
+   "content": "list_item+",
+   "group": "block",
+   "attrs": {
+    "start": {
+     "default": 1
+    }
+   },
+   "role": "list",
+   "htmlTag": "ol"
+  },
+  {
+   "name": "list_item",
+   "content": "paragraph block*",
+   "role": "listItem",
+   "htmlTag": "li"
+  },
+  {
+   "name": "hard_break",
+   "content": "",
+   "group": "inline",
+   "role": "hardBreak",
+   "htmlTag": "br",
+   "isVoid": true
+  },
+  {
+   "name": "horizontal_rule",
+   "content": "",
+   "group": "block",
+   "role": "block",
+   "htmlTag": "hr",
+   "isVoid": true
+  },
+  {
+   "name": "image",
+   "content": "",
+   "group": "block",
+   "attrs": {
+    "src": {},
+    "alt": {
+     "default": null
+    },
+    "title": {
+     "default": null
+    },
+    "width": {
+     "default": null
+    },
+    "height": {
+     "default": null
+    }
+   },
+   "role": "block",
+   "htmlTag": "img",
+   "isVoid": true,
+   "deletableOnBackspace": false
+  },
+  {
+   "name": "text",
+   "content": "",
+   "group": "inline",
+   "role": "text"
+  },
+  {
+   "name": "table",
+   "content": "table_row+",
+   "group": "block",
+   "role": "block",
+   "tableRole": "table",
+   "htmlTag": "table"
+  },
+  {
+   "name": "table_row",
+   "content": "(table_cell | table_header)*",
+   "role": "block",
+   "tableRole": "row",
+   "htmlTag": "tr"
+  },
+  {
+   "name": "table_cell",
+   "content": "block+",
+   "role": "block",
+   "tableRole": "cell",
+   "htmlTag": "td",
+   "attrs": {
+    "colspan": {
+     "type": "number",
+     "default": 1,
+     "min": 1
+    },
+    "rowspan": {
+     "type": "number",
+     "default": 1,
+     "min": 1
+    },
+    "colwidth": {
+     "default": null
+    }
+   }
+  },
+  {
+   "name": "table_header",
+   "content": "block+",
+   "role": "block",
+   "tableRole": "header_cell",
+   "htmlTag": "th",
+   "attrs": {
+    "colspan": {
+     "type": "number",
+     "default": 1,
+     "min": 1
+    },
+    "rowspan": {
+     "type": "number",
+     "default": 1,
+     "min": 1
+    },
+    "colwidth": {
+     "default": null
+    }
+   }
+  }
+ ],
+ "marks": [
+  {
+   "name": "bold",
+   "htmlTag": "strong"
+  },
+  {
+   "name": "italic",
+   "htmlTag": "em"
+  },
+  {
+   "name": "underline",
+   "htmlTag": "u"
+  },
+  {
+   "name": "strike",
+   "htmlTag": "s"
+  },
+  {
+   "name": "code",
+   "htmlTag": "code"
+  },
+  {
+   "name": "link",
+   "attrs": {
+    "href": {}
+   },
+   "htmlTag": "a",
+   "inclusive": false
+  },
+  {
+   "name": "textStyle",
+   "attrs": {
+    "color": {
+     "default": null
+    }
+   },
+   "htmlTag": "span",
+   "inclusive": true
+  }
+ ]
+}

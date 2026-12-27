@@ -10,7 +10,8 @@ own text view (`UITextView` on iOS and Mac Catalyst, `EditText` on Android). No 
 
 - Bold, italic, underline, strikethrough, inline code
 - Headings (H1–H3), bullet and numbered lists with indent/outdent, blockquotes, code blocks, horizontal rules
-- Images: pick from the photo library, stored locally (or uploaded via your own `IImageUploader`), rendered natively and scaled to fit; `https`, `file`, `data:` and app-relative sources
+- Images: pick from the photo library or take a photo with the camera, stored locally (or uploaded via your own `IImageUploader`), rendered natively and scaled to fit; `https`, `file`, `data:` and app-relative sources
+- Tables edited in place: tap a cell to type in it (a live native text view over the cell), Tab to move between cells, formatting and lists inside cells, add/remove rows and columns, header row, delete table
 - Undo / redo
 - HTML and ProseMirror JSON output
 
@@ -34,6 +35,7 @@ dotnet build -t:Run -f net11.0-maccatalyst   # or net11.0-ios / net11.0-android
 | `MAUIRichTextEditor/RichText/Core/` | P/Invoke bindings, render model, editing session |
 | `MAUIRichTextEditor/RichText/Handlers/` | Platform handlers (iOS/Mac Catalyst, Android) |
 | `MAUIRichTextEditor/RichText/Images/` | Image loading/caching, `IImageUploader`, `LocalImageStore` |
+| `MAUIRichTextEditor/RichText/Core/Schemas/` | Editor schema passed to the core (ProseMirror nodes + tables) |
 | `MAUIRichTextEditor/Native/` | Prebuilt editor-core binaries and their notices |
 
 ## Acknowledgements

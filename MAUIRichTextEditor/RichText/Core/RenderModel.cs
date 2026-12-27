@@ -15,7 +15,7 @@ public enum RichMarks
 	Link = 1 << 5,
 }
 
-public enum RichBlockKind { Paragraph, Heading, CodeBlock, HorizontalRule, Image }
+public enum RichBlockKind { Paragraph, Heading, CodeBlock, HorizontalRule, Image, Table }
 
 /// <summary>Attributes of an image block (<c>width</c>/<c>height</c> are the intrinsic pixel size when known).</summary>
 public sealed record RichImage(string Src, int? Width, int? Height, string? Alt);
@@ -32,7 +32,8 @@ public sealed record RichParagraph(
 	int ListDepth,
 	int MarkerLength,
 	bool InBlockquote,
-	RichImage? Image = null);
+	RichImage? Image = null,
+	RichTable? Table = null);
 
 /// <summary>
 /// Platform-neutral projection of the Rust core's <c>render_update</c> output.
@@ -42,6 +43,10 @@ public sealed record RichParagraph(
 /// "3. "), void blocks (horizontal rule, image) are U+FFFC and hard breaks are one
 /// scalar. Native text views render exactly this string so their UTF-16
 /// offsets can be sent to the core as <c>kind: "utf16"</c> positions.
+///
+/// Tables are the exception: the core flattens every cell into its position space,
+/// while the view shows the whole table as one U+FFFC. <see cref="ViewToCore"/> and the
+/// selection mapping translate across that difference.
 /// </summary>
 public sealed class RenderModel
 {
@@ -62,10 +67,76 @@ public sealed class RenderModel
 	public string? DocumentVersion { get; private init; }
 	/// <summary>Scalar length reported by the core; must equal our text's scalar count.</summary>
 	public int CoreScalarLength { get; private init; }
+	public IReadOnlyList<RichTable> Tables { get; private init; } = [];
 
-	public bool IsConsistent => CountScalars(Text) == CoreScalarLength;
+	/// <summary>Set when the core's caret/selection is inside a table cell.</summary>
+	public RichCellSelection? ActiveCell { get; private init; }
 
-	public static RenderModel Parse(string renderUpdateJson)
+	public bool IsConsistent =>
+		CountScalars(Text) + Tables.Sum(t => t.CoreScalarLength - 1) == CoreScalarLength;
+
+	/// <summary>Total length of the core's flat text in UTF-16 units.</summary>
+	public int CoreLength => Text.Length + Tables.Sum(t => t.CoreLength - 1);
+
+	/// <summary>The table whose placeholder is at <paramref name="viewIndex"/>, if any.</summary>
+	public RichTable? TableAt(int viewIndex) => Tables.FirstOrDefault(t => t.ViewIndex == viewIndex);
+
+	/// <summary>
+	/// The table at a caret at <paramref name="viewIndex"/>: on it, right after it, or at the
+	/// start of the block that follows it (where the core places a caret tapped onto a table).
+	/// </summary>
+	public RichTable? TableNear(int viewIndex) =>
+		TableAt(viewIndex) ?? TableAt(viewIndex - 1) ??
+		(viewIndex >= 2 && Text[viewIndex - 1] == '\n' ? TableAt(viewIndex - 2) : null);
+
+	/// <summary>
+	/// Maps a view (UTF-16) offset to a core UTF-16 offset. A caret just before a table maps
+	/// to the end of the previous block and one just after it to the start of the next
+	/// block, so typing next to a table never lands inside a cell.
+	/// </summary>
+	public int ViewToCore(int view)
+	{
+		var shift = 0;
+		foreach (var t in Tables)
+		{
+			if (view < t.ViewIndex) break;
+			if (view == t.ViewIndex) return t.ViewIndex == 0 ? 0 : t.CoreStart - 1;
+			if (view == t.ViewIndex + 1) return Math.Min(t.CoreStart + t.CoreLength + 1, CoreLength);
+			shift += t.CoreLength - 1;
+		}
+		return Math.Min(view + shift, CoreLength);
+	}
+
+	/// <summary>
+	/// Maps a core scalar offset to a view offset. Offsets inside a table map to just after
+	/// the table in the view and also report the cell and the cell-local UTF-16 offset.
+	/// </summary>
+	static (int View, (int Table, RichTableCell Cell, int Local)? Cell) CoreScalarToView(string text, IReadOnlyList<RichTable> tables, int scalar)
+	{
+		int view = 0, consumed = 0;
+		for (var i = 0; i < tables.Count; i++)
+		{
+			var t = tables[i];
+			var segment = text[view..t.ViewIndex];
+			var segmentScalars = CountScalars(segment);
+			if (scalar <= consumed + segmentScalars) return (view + ScalarToUtf16(segment, scalar - consumed), null);
+			consumed += segmentScalars;
+			if (scalar <= consumed + t.CoreScalarLength && t.Cells.Count > 0)
+			{
+				// Inside the table (the end of the last cell included).
+				var local = ScalarToUtf16(t.CoreText, scalar - consumed);
+				var cell = t.Cells.LastOrDefault(c => c.CoreOrigin - t.CoreStart <= local) ?? t.Cells[0];
+				var cellLocal = Math.Clamp(local - (cell.CoreOrigin - t.CoreStart), 0, cell.Text.Length);
+				return (t.ViewIndex + 1, (i, cell, cellLocal));
+			}
+			consumed += t.CoreScalarLength;
+			view = t.ViewIndex + 1;
+		}
+		return (view + ScalarToUtf16(text[view..], scalar - consumed), null);
+	}
+
+	/// <param name="documentJson">Fetches the document JSON; only called when the render contains tables.</param>
+	public static RenderModel Parse(string renderUpdateJson, Func<string>? documentJson = null)
 	{
 		var root = JsonNode.Parse(renderUpdateJson)!.AsObject();
 		var sb = new StringBuilder();
@@ -75,6 +146,10 @@ public sealed class RenderModel
 		// Context stack for nested containers (list items, blockquotes).
 		var stack = new List<(string NodeType, JsonObject? ListContext, bool MarkerPending)>();
 		var first = true;
+
+		var tables = new List<RichTable>();
+		List<JsonObject>? tableNodes = null;
+		var coreShift = 0; // core offset minus view offset, from tables so far
 
 		// Current text block being built.
 		int paraStart = 0, markerLen = 0, headingLevel = 0;
@@ -175,6 +250,20 @@ public sealed class RenderModel
 							paragraphs.Add(new RichParagraph(start, sb.Length - start, RichBlockKind.Paragraph, 0, ListDepth(), 0, InQuote()));
 							break;
 						}
+						case "table":
+						{
+							BeginBlockSeparator();
+							var start = sb.Length;
+							Append(ObjectReplacement.ToString(), RichMarks.None, null);
+							tableNodes ??= documentJson is null ? [] : RichTableLayout.FindTables(JsonNode.Parse(documentJson()));
+							var table = tables.Count < tableNodes.Count
+								? RichTableLayout.Build(tableNodes[tables.Count], start, start + coreShift)
+								: new RichTable(start, start + coreShift, 1, 1, 0, 0, [], RichTableLayout.EmptyBlock.ToString());
+							tables.Add(table);
+							coreShift += table.CoreLength - 1;
+							paragraphs.Add(new RichParagraph(start, 1, RichBlockKind.Table, 0, ListDepth(), 0, InQuote(), Table: table));
+							break;
+						}
 						case "voidBlock":
 						{
 							BeginBlockSeparator();
@@ -210,8 +299,15 @@ public sealed class RenderModel
 				commands[name] = value?.GetValue<bool>() == true;
 
 		var sel = root["selection"] as JsonObject;
-		var anchor = ScalarToUtf16(text, (int?)sel?["anchorScalar"] ?? 0);
-		var head = ScalarToUtf16(text, (int?)sel?["headScalar"] ?? 0);
+		var (anchor, anchorCell) = CoreScalarToView(text, tables, (int?)sel?["anchorScalar"] ?? (int?)sel?["posScalar"] ?? 0);
+		var (head, headCell) = CoreScalarToView(text, tables, (int?)sel?["headScalar"] ?? (int?)sel?["posScalar"] ?? 0);
+		RichCellSelection? activeCell = null;
+		if (headCell is { } h)
+		{
+			// A selection spanning cells collapses to the head's cell for native editing.
+			var a = anchorCell is { } ac && ac.Table == h.Table && ac.Cell == h.Cell ? ac.Local : h.Local;
+			activeCell = new RichCellSelection(h.Table, h.Cell.Row, h.Cell.Column, Math.Min(a, h.Local), Math.Max(a, h.Local));
+		}
 
 		return new RenderModel
 		{
@@ -227,6 +323,8 @@ public sealed class RenderModel
 			CanRedo = (bool?)root["historyState"]?["canRedo"] == true,
 			DocumentVersion = (string?)root["documentVersion"],
 			CoreScalarLength = (int?)root["scalarLength"] ?? 0,
+			Tables = tables,
+			ActiveCell = activeCell,
 		};
 	}
 
@@ -244,12 +342,12 @@ public sealed class RenderModel
 		_ => null,
 	};
 
-	/// <summary>True when <paramref name="index"/> is the placeholder of a void block (image, rule).</summary>
+	/// <summary>True when <paramref name="index"/> is the placeholder of a block object (image, rule, table).</summary>
 	public bool IsVoidBlockAt(int index) =>
 		index >= 0 && index < Text.Length && Text[index] == ObjectReplacement &&
-		Paragraphs.Any(p => p.Start == index && p.Kind is RichBlockKind.Image or RichBlockKind.HorizontalRule);
+		Paragraphs.Any(p => p.Start == index && p.Kind is RichBlockKind.Image or RichBlockKind.HorizontalRule or RichBlockKind.Table);
 
-	static (RichMarks, string?) ParseMarks(JsonArray? marks)
+	internal static (RichMarks, string?) ParseMarks(JsonArray? marks)
 	{
 		var result = RichMarks.None;
 		string? href = null;
