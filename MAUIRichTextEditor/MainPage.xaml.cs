@@ -1,4 +1,4 @@
-using MAUIRichTextEditor.RichText.Core;
+﻿using MAUIRichTextEditor.RichText.Core;
 using MAUIRichTextEditor.RichText.Images;
 
 namespace MAUIRichTextEditor;
@@ -14,14 +14,14 @@ public partial class MainPage : ContentPage
 		"<ol><li><p>Undo and redo are handled by the core</p></li></ol>" +
 		"<blockquote><p>Flip the switch below to see the HTML the core produces.</p></blockquote>" +
 		"<p>Tap <strong>Image</strong> or <strong>Camera</strong> to add a photo. Images are blocks; backspace after one removes it.</p>" +
-		"<img src=\"" + SampleImageSrc + "\" width=\"480\" height=\"200\" alt=\"Sample gradient\">" +
+		"<img src=\"" + SampleImageSrc + "\" width=\"360\" height=\"300\" alt=\".NET bot riding a rocket\">" +
 		"<p>Tables: tap a cell to edit it in place (Tab moves to the next cell). <strong>Table</strong> inserts one.</p>" +
 		"<table><tr><th><p>Platform</p></th><th><p>Text view</p></th></tr>" +
 		"<tr><td><p>iOS / Mac Catalyst</p></td><td><p>UITextView</p></td></tr>" +
 		"<tr><td><p>Android</p></td><td><p>EditText</p></td></tr></table>" +
 		"<p></p>";
 
-	const string SampleImageSrc = LocalImageStore.Folder + "/sample.png";
+	const string SampleImageSrc = LocalImageStore.Folder + "/sample-bot.png";
 
 	readonly RichTextSession _session;
 	// Swap for your own IImageUploader to upload to a server and store https URLs instead.
@@ -31,12 +31,11 @@ public partial class MainPage : ContentPage
 	public MainPage()
 	{
 		InitializeComponent();
-		EnsureSampleImage();
 
 		_session = new RichTextSession(SampleHtml);
 		_session.Changed += (_, _) => UpdateUi();
 		_session.Error += (_, e) => System.Diagnostics.Debug.WriteLine($"[editor-core] {e.Message}");
-		Editor.Session = _session;
+		_ = AttachSessionAsync();
 
 		AddButton("B", s => s.ToggleMark("bold"), m => m.ActiveMarks.HasFlag(RichMarks.Bold), FontAttributes.Bold);
 		AddButton("I", s => s.ToggleMark("italic"), m => m.ActiveMarks.HasFlag(RichMarks.Italic), FontAttributes.Italic);
@@ -159,15 +158,37 @@ public partial class MainPage : ContentPage
 		}
 	}
 
+	/// <summary>
+	/// Shows the document once the sample image is in place, so the editor's first image
+	/// request finds the file instead of caching a miss.
+	/// </summary>
+	async Task AttachSessionAsync()
+	{
+		try
+		{
+			await EnsureSampleImageAsync();
+		}
+		catch (Exception ex)
+		{
+			// The editor still works; the sample image just won't show.
+			System.Diagnostics.Debug.WriteLine($"[sample-image] {ex}");
+		}
+		Editor.Session = _session;
+	}
+
 	/// <summary>Copies the bundled sample image into the local image store on first run.</summary>
-	static void EnsureSampleImage()
+	static async Task EnsureSampleImageAsync()
 	{
 		var path = RichImageLoader.ResolveLocalPath(SampleImageSrc);
 		if (File.Exists(path)) return;
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-		using var asset = FileSystem.OpenAppPackageFileAsync("sample-image.png").GetAwaiter().GetResult();
-		using var file = File.Create(path);
-		asset.CopyTo(file);
+
+		// Copy to a temp file and move it into place, so an interrupted copy never leaves a truncated image.
+		var temp = path + ".tmp";
+		await using (var asset = await FileSystem.OpenAppPackageFileAsync("sample-bot.png"))
+		await using (var file = File.Create(temp))
+			await asset.CopyToAsync(file);
+		File.Move(temp, path, overwrite: true);
 	}
 
 	void OnHtmlToggled(object? sender, ToggledEventArgs e)
