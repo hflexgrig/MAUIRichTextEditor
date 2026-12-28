@@ -6,6 +6,10 @@ The document model, editing commands, undo/redo and HTML/JSON serialization run 
 Rust **editor-core** library, called directly from C# via P/Invoke. The UI is the platform's
 own text view (`UITextView` on iOS and Mac Catalyst, `EditText` on Android). No WebView is used.
 
+<p align="center">
+  <img src="docs/demo.gif" width="320" alt="Typing, formatting and editing in the MAUI rich text editor on iPhone">
+</p>
+
 ## Features
 
 - Bold, italic, underline, strikethrough, inline code
