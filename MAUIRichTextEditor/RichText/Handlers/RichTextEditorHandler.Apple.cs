@@ -46,7 +46,7 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 		var container = new NSTextContainer(new CGSize(0, nfloat.MaxValue)) { WidthTracksTextView = true };
 		_layoutManager.AddTextContainer(container);
 
-		var view = new UITextView(CGRect.Empty, container)
+		var view = new EditorTextView(CGRect.Empty, container, this)
 		{
 			BackgroundColor = UIColor.Clear,
 			TextContainerInset = new UIEdgeInsets(12, 8, 12, 8),
@@ -114,6 +114,33 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 			_session.ReplaceText(start, end, replacement);
 		}
 		return false;
+	}
+
+	// The keyboard inserts and deletes through these (EditorTextView/CellTextView overrides).
+	// Handling input here, and patching the text storage instead of replacing AttributedText,
+	// keeps UIKit's view of the document intact, so the keyboard's auto-capitalization
+	// (shift state) is computed from the real text after each keystroke.
+	bool HandleInsertText(UITextView view, string text)
+	{
+		if (_applying || _session is null || view.MarkedTextRange is not null) return false;
+		var sel = view.SelectedRange;
+		if (ReferenceEquals(view, _cellView)) OnCellShouldChangeText(sel, text);
+		else OnShouldChangeText(view, sel, text);
+		return true;
+	}
+
+	bool HandleDeleteBackward(UITextView view)
+	{
+		if (_applying || _session is null || view.MarkedTextRange is not null) return false;
+		var sel = view.SelectedRange;
+		if (sel.Length == 0)
+		{
+			if (sel.Location == 0) return true; // nothing before the caret
+			sel = new NSRange(sel.Location - 1, 1); // the core deletes the whole grapheme at a caret
+		}
+		if (ReferenceEquals(view, _cellView)) OnCellShouldChangeText(sel, "");
+		else OnShouldChangeText(view, sel, "");
+		return true;
 	}
 
 	void OnSelectionChanged(UITextView view)
@@ -223,7 +250,7 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 			if (textChanged)
 			{
 				_tableLayouts.Clear();
-				view.AttributedText = Build(model.Text, model.Paragraphs, model.Runs, BaseFontSize, bold: false, view);
+				ApplyText(view.TextStorage, Build(model.Text, model.Paragraphs, model.Runs, BaseFontSize, bold: false, view), wholeDocument: force);
 				_renderedText = model.Text;
 				_renderedVersion = model.DocumentVersion;
 				_renderedWidth = view.Bounds.Width;
@@ -266,7 +293,7 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 
 		if (activated || contentChanged || _overlayText != cell.Text || _overlayVersion != model.DocumentVersion)
 		{
-			cellView.AttributedText = Build(cell.Text, cell.Paragraphs, cell.Runs, BaseFontSize * CellFontScale, cell.IsHeader, null);
+			ApplyText(cellView.TextStorage, Build(cell.Text, cell.Paragraphs, cell.Runs, BaseFontSize * CellFontScale, cell.IsHeader, null), wholeDocument: true);
 			_overlayText = cell.Text;
 			_overlayVersion = model.DocumentVersion;
 		}
@@ -289,9 +316,46 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 		if (hadFocus) PlatformView?.BecomeFirstResponder();
 	}
 
+	/// <summary>
+	/// Replaces the text storage's contents with <paramref name="next"/>. Unless
+	/// <paramref name="wholeDocument"/> is set, only the paragraphs that differ are replaced, so
+	/// TextKit re-lays out just those lines and the keyboard keeps its context.
+	static void ApplyText(NSTextStorage storage, NSAttributedString next, bool wholeDocument)
+	{
+		var oldText = storage.Value;
+		var newText = next.Value;
+		var range = new NSRange(0, oldText.Length);
+		var replacement = next;
+
+		if (!wholeDocument && oldText != newText)
+		{
+			// Common prefix and suffix, then widen to whole paragraphs so block styling is rebuilt.
+			var limit = Math.Min(oldText.Length, newText.Length);
+			var prefix = 0;
+			while (prefix < limit && oldText[prefix] == newText[prefix]) prefix++;
+			var suffix = 0;
+			while (suffix < limit - prefix && oldText[^(suffix + 1)] == newText[^(suffix + 1)]) suffix++;
+
+			var start = prefix == 0 ? 0 : newText.LastIndexOf('\n', prefix - 1) + 1;
+			var oldEnd = oldText.Length - suffix;
+			var lineEnd = oldText.IndexOf('\n', oldEnd);
+			// Through the paragraph's own '\n' (its font counts toward the line height); the suffix is
+			// shared, so the distance is the same in both strings.
+			var tail = (lineEnd < 0 ? oldText.Length : lineEnd + 1) - oldEnd;
+			var newEnd = newText.Length - suffix + tail;
+
+			range = new NSRange(start, oldEnd + tail - start);
+			replacement = next.Substring(start, newEnd - start);
+		}
+
+		storage.BeginEditing();
+		storage.Replace(range, replacement);
+		storage.EndEditing();
+	}
+
 	CellTextView CreateCellView()
 	{
-		var cellView = new CellTextView
+		var cellView = new CellTextView(this)
 		{
 			ScrollEnabled = false,
 			TextContainerInset = new UIEdgeInsets(CellPadding, CellPadding, CellPadding, CellPadding),
@@ -563,10 +627,38 @@ public partial class RichTextEditorHandler : ViewHandler<RichTextEditor, UITextV
 
 	// ---- Native helpers ------------------------------------------------------
 
-	/// <summary>The live editor laid over the active table cell; reports Tab / Shift-Tab.</summary>
-	sealed class CellTextView : UITextView
+	/// <summary>The document view: keyboard input goes to the core instead of the text storage.</summary>
+	sealed class EditorTextView(CGRect frame, NSTextContainer container, RichTextEditorHandler handler) : UITextView(frame, container)
 	{
+		readonly WeakReference<RichTextEditorHandler> _handler = new(handler);
+
+		public override void InsertText(string text)
+		{
+			if (!_handler.TryGetTarget(out var h) || !h.HandleInsertText(this, text)) base.InsertText(text);
+		}
+
+		public override void DeleteBackward()
+		{
+			if (!_handler.TryGetTarget(out var h) || !h.HandleDeleteBackward(this)) base.DeleteBackward();
+		}
+	}
+
+	/// <summary>The live editor laid over the active table cell; reports Tab / Shift-Tab.</summary>
+	sealed class CellTextView(RichTextEditorHandler handler) : UITextView
+	{
+		readonly WeakReference<RichTextEditorHandler> _handler = new(handler);
+
 		public Action<bool>? TabPressed { get; set; }
+
+		public override void InsertText(string text)
+		{
+			if (!_handler.TryGetTarget(out var h) || !h.HandleInsertText(this, text)) base.InsertText(text);
+		}
+
+		public override void DeleteBackward()
+		{
+			if (!_handler.TryGetTarget(out var h) || !h.HandleDeleteBackward(this)) base.DeleteBackward();
+		}
 
 		public override UIKeyCommand[] KeyCommands =>
 		[
